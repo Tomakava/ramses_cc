@@ -1,7 +1,7 @@
 {
     "domain": "ramses_cc",
     "name": "RAMSES RF",
-    "after_dependencies": ["mqtt", "zha"],
+    "after_dependencies": ["esphome", "mqtt", "zha"],
     "categories": ["climate"],
     "codeowners": ["@silverailscolo"],
     "config_flow": true,

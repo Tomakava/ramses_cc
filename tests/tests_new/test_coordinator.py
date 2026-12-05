@@ -10410,6 +10410,61 @@ def test_mqtt_hgi_id_end_to_end_bridge_created(
         assert "18:130140" in kwargs["mqtt_hgi_ids"]
 
 
+def test_esphome_serial_proxy_primary_with_ha_mqtt_is_hybrid(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """An ESPHome serial proxy primary is a serial port, also with HA MQTT.
+
+    With mqtt_use_ha on, a primary not recognised as serial took the
+    MQTT-only bridge path and the serial port was never opened.
+    """
+    proxy_url = "esphome-hass://esphome/01JABCDEF?port_name=RAMSES"
+    mock_coordinator.options = {
+        SZ_SERIAL_PORT: {SZ_PORT_NAME: proxy_url},
+        CONF_MQTT_USE_HA: True,
+        CONF_MQTT_HGI_ID: "18:130140",
+        CONF_ADDITIONAL_PORTS: [],
+        CONF_RAMSES_RF: {},
+        CONF_SCHEMA: {
+            SZ_OWNER: "me",
+            "18:130140": {
+                "_class": "HGI",
+                SZ_TR_OWNER: "me",
+                "_comment": "Supports: usb, mqtt",
+                "_preferred_type": "mqtt",
+            },
+        },
+    }
+    mock_coordinator.entry.options = mock_coordinator.options
+
+    with (
+        patch("custom_components.ramses_cc.coordinator.Gateway") as mock_gwy,
+        patch.object(
+            mock_coordinator,
+            "_create_hybrid_pool_transport_constructor",
+        ) as mock_hybrid_ctor,
+        patch(
+            "custom_components.ramses_cc.coordinator.RamsesMqttBridge"
+        ) as mock_bridge,
+        patch(
+            "custom_components.ramses_cc.coordinator.extract_serial_port",
+            return_value=(proxy_url, {}),
+        ),
+        patch.object(
+            mock_coordinator.hass.config_entries,
+            "async_entries",
+            return_value=["mqtt"],
+        ),
+    ):
+        mock_coordinator._create_client({})
+
+        assert mock_gwy.called
+        mock_bridge.assert_not_called()
+        mock_hybrid_ctor.assert_called_once()
+        kwargs = cast(Any, mock_hybrid_ctor).call_args.kwargs
+        assert kwargs["port_name"] == proxy_url
+
+
 def test_mqtt_hgi_id_default_no_bridge(
     mock_coordinator: RamsesCoordinator,
 ) -> None:

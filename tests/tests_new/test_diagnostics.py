@@ -113,6 +113,32 @@ async def test_diagnostics_redacts_options(hass: HomeAssistant) -> None:
     assert diag["entry"]["data"]["password"] == "**REDACTED**"
 
 
+async def test_diagnostics_redacts_esphome_serial_proxy_port(
+    hass: HomeAssistant,
+) -> None:
+    """The device details in an ESPHome serial proxy URL are redacted."""
+    proxy_url = (
+        "esphome-hass://esphome/01JABCDEF"
+        "?port_name=RAMSES&port_udev_id=usb-SparkFun_evofw3_SECRET123"
+    )
+    entry = _entry(
+        hass,
+        data={},
+        options={
+            SZ_SERIAL_PORT: {SZ_PORT_NAME: proxy_url},
+            CONF_ADDITIONAL_PORTS: [proxy_url],
+        },
+    )
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+
+    options = diag["entry"]["options"]
+    expected = "esphome-hass://**REDACTED**"
+    assert options[SZ_SERIAL_PORT][SZ_PORT_NAME] == expected
+    assert options[CONF_ADDITIONAL_PORTS] == [expected]
+    assert "SECRET123" not in str(diag)
+
+
 async def test_diagnostics_with_coordinator(hass: HomeAssistant) -> None:
     """Gateway/transport/discovery sections are collected."""
     entry = _entry(hass, data={}, options={})

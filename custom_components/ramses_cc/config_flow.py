@@ -104,6 +104,11 @@ from .const import (
     build_hgi_comment,
 )
 from .ha_compat import _REAL_VOL, vol_schema
+from .helpers import (
+    ESPHOME_SERIAL_PROXY_PREFIX,
+    is_local_serial_port_name,
+    is_serial_port_name,
+)
 from .schemas import migrate_known_list_traits, order_schema
 from .zigbee import build_zigbee_url
 
@@ -153,12 +158,30 @@ def get_usb_ports() -> dict[str, str]:
 async def async_get_usb_ports(hass: HomeAssistant) -> dict[str, str]:
     """Return a dict of USB ports and their friendly names.
 
+    Uses the port scan of Home Assistant where available, which also
+    lists serial ports shared by ESPHome serial proxies (these are
+    ``esphome-hass://`` URLs).
+
     :param hass: The Home Assistant instance.
     :return: A dictionary mapping device paths to descriptions.
     """
-    return cast(
-        dict[str, str], await hass.async_add_executor_job(get_usb_ports)
-    )
+    scan = getattr(usb, "async_scan_serial_ports", None)
+    if scan is None:  # older Home Assistant: local ports only
+        return cast(
+            dict[str, str], await hass.async_add_executor_job(get_usb_ports)
+        )
+
+    port_descriptions: dict[str, str] = {}
+    for port in await scan(hass):
+        port_descriptions[port.device] = usb.human_readable_device_name(
+            port.device,
+            port.serial_number,
+            port.manufacturer,
+            port.description,
+            getattr(port, "vid", None),
+            getattr(port, "pid", None),
+        )
+    return port_descriptions
 
 
 def extract_ieee_from_device(device_entry: dr.DeviceEntry) -> str | None:
@@ -403,6 +426,15 @@ class BaseRamsesFlow:
                 if not (0 < parsed.port <= 65535):
                     return "cannot_connect"
             except (ValueError, AttributeError):
+                return "cannot_connect"
+            return None
+
+        if port_name.startswith(ESPHOME_SERIAL_PROXY_PREFIX):
+            # A port shared by an ESPHome serial proxy; serialx opens it
+            is_present = getattr(usb, "async_is_serial_port_present", None)
+            if is_present is not None and not await is_present(
+                self.hass, port_name
+            ):
                 return "cannot_connect"
             return None
 
@@ -2372,12 +2404,8 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                             current_primary = self.options.get(
                                 SZ_SERIAL_PORT, {}
                             ).get(SZ_PORT_NAME, "")
-                            is_current_serial = isinstance(
-                                current_primary, str
-                            ) and (
-                                current_primary.startswith("/dev/")
-                                or current_primary.startswith("socket://")
-                                or current_primary.startswith("rfc2217://")
+                            is_current_serial = is_serial_port_name(
+                                current_primary
                             )
                             is_current_mqtt = isinstance(
                                 current_primary, str
@@ -2565,11 +2593,7 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
             or primary_port == "mqtt_ha"
             or (
                 self.options.get(CONF_MQTT_USE_HA)
-                and not (
-                    primary_port.startswith("/dev/")
-                    or primary_port.startswith("socket://")
-                    or primary_port.startswith("rfc2217://")
-                )
+                and not is_serial_port_name(primary_port)
             )
         ):
             primary_hgi_id = self.options.get(CONF_MQTT_HGI_ID)
@@ -2628,12 +2652,7 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
         # clearly an active HGI on the primary port.
         if (
             primary_hgi_id
-            and isinstance(primary_port, str)
-            and (
-                primary_port.startswith("/dev/")
-                or primary_port.startswith("socket://")
-                or primary_port.startswith("rfc2217://")
-            )
+            and is_serial_port_name(primary_port)
             and isinstance(schema, dict)
             and primary_hgi_id in schema
             and isinstance(schema[primary_hgi_id], dict)
@@ -2712,11 +2731,7 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                             )
                     except (ValueError, AttributeError):
                         pass
-                elif isinstance(display_url, str) and (
-                    display_url.startswith("/dev/")
-                    or display_url.startswith("socket://")
-                    or display_url.startswith("rfc2217://")
-                ):
+                elif is_serial_port_name(display_url):
                     # Serial primary.  If the runtime mapping knows
                     # which port this HGI is actually on, show it.
                     # Otherwise show the configured primary port.
@@ -2724,14 +2739,7 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                     return f"HGI: {dev_id} (primary, USB, {port})"
                 elif display_url == "mqtt_ha" or (
                     self.options.get(CONF_MQTT_USE_HA)
-                    and not (
-                        isinstance(display_url, str)
-                        and (
-                            display_url.startswith("/dev/")
-                            or display_url.startswith("socket://")
-                            or display_url.startswith("rfc2217://")
-                        )
-                    )
+                    and not is_serial_port_name(display_url)
                 ):
                     # HA MQTT integration path — the topic prefix is
                     # stored separately in CONF_MQTT_TOPIC, not in the
@@ -2788,11 +2796,7 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                     return f"HGI: {dev_id} (MQTT, {_mask_mqtt_url(explicit)})"
             # If the primary is serial, schema HGIs are MQTT
             # callback-driven pool members hybrid pool).
-            if isinstance(primary_port, str) and (
-                primary_port.startswith("/dev/")
-                or primary_port.startswith("socket://")
-                or primary_port.startswith("rfc2217://")
-            ):
+            if is_serial_port_name(primary_port):
                 # Default: MQTT pool member.
                 if self.options.get(CONF_MQTT_USE_HA):
                     topic = self.options.get(
@@ -2963,9 +2967,7 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
         if (
             isinstance(primary_port, str)
             and (
-                primary_port.startswith("/dev/")
-                or primary_port.startswith("socket://")
-                or primary_port.startswith("rfc2217://")
+                is_serial_port_name(primary_port)
                 or primary_port.startswith("mqtt://")
                 or primary_port == "mqtt_ha"
             )
@@ -3031,8 +3033,8 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                         and "mqtt" not in detected_types
                     ):
                         current_pref = "usb"
-                    elif "usb" in detected_types and primary_port.startswith(
-                        "/dev/"
+                    elif "usb" in detected_types and is_local_serial_port_name(
+                        primary_port
                     ):
                         current_pref = "usb"
                 preferred_type_selectors[dev_id] = (
@@ -4572,10 +4574,8 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                         and "mqtt" not in detected_types
                     ):
                         _review_default = "usb"
-                    elif (
-                        "usb" in detected_types
-                        and isinstance(_primary_port, str)
-                        and _primary_port.startswith("/dev/")
+                    elif "usb" in detected_types and is_local_serial_port_name(
+                        _primary_port
                     ):
                         _review_default = "usb"
                 form_fields[

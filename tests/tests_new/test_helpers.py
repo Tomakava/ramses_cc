@@ -31,6 +31,8 @@ from custom_components.ramses_cc.helpers import (
     fields_to_aware,
     gateway_engine,
     ha_device_id_to_ramses_device_id,
+    is_local_serial_port_name,
+    is_serial_port_name,
     parse_packet_string,
     ramses_device_id_to_ha_device_id,
     remove_from_include_lists,
@@ -407,3 +409,35 @@ def test_fields_to_aware_and_as_iso_edge_cases() -> None:
     assert fields_to_aware(aware_dt) == aware_dt
     assert as_iso("2026-01-01T12:00:00") == "2026-01-01T12:00:00"
     assert as_iso(aware_dt) == "2026-01-01T12:00:00"
+
+
+@pytest.mark.parametrize(
+    ("port_name", "is_serial", "is_local"),
+    [
+        ("/dev/ttyUSB0", True, True),
+        ("/dev/serial/by-id/usb-SparkFun_evofw3", True, True),
+        ("esphome-hass://esphome/01JABCDEF?port_name=RAMSES", True, True),
+        ("socket://192.168.1.10:5001", True, False),
+        ("rfc2217://localhost:5001", True, False),
+        (
+            "mqtt://user:pass@broker:1883/RAMSES/GATEWAY/18:000730",
+            False,
+            False,
+        ),
+        ("mqtt_ha", False, False),
+        (
+            "zigbee://00:11:22:33:44:55:66:77/1/0xFC00/0x0000/0x115F/1",
+            False,
+            False,
+        ),
+        ("", False, False),
+        (None, False, False),
+        (123, False, False),
+    ],
+)
+def test_is_serial_port_name(
+    port_name: object, is_serial: bool, is_local: bool
+) -> None:
+    """Test serial port name classification, incl. ESPHome serial proxies."""
+    assert is_serial_port_name(port_name) is is_serial
+    assert is_local_serial_port_name(port_name) is is_local

@@ -42,6 +42,7 @@ from custom_components.ramses_cc.config_flow import (
     BaseRamsesFlow,
     RamsesConfigFlow,
     RamsesOptionsFlowHandler,
+    async_get_usb_ports,
     get_usb_ports,
 )
 from custom_components.ramses_cc.const import (
@@ -5211,6 +5212,106 @@ async def test_validate_port_connection_direct(hass: HomeAssistant) -> None:
 
 
 # ---------------------------------------------------------------------------
+# ESPHome serial proxy ports (esphome-hass:// URLs)
+# ---------------------------------------------------------------------------
+
+_PROXY_URL = "esphome-hass://01JABCDEF/?port_name=RAMSES+gateway"
+
+
+async def test_async_get_usb_ports_includes_serial_proxy(
+    hass: HomeAssistant,
+) -> None:
+    """Test that ports from the HA port scan, incl. proxies, are listed."""
+    # Arrange
+    usb_port = USBDevice(
+        device="/dev/ttyUSB0",
+        vid="1234",
+        pid="5678",
+        serial_number="SN123",
+        manufacturer="Acme",
+        description="Acme Device",
+    )
+    proxy_port = MagicMock(
+        spec=["device", "serial_number", "manufacturer", "description"],
+        device=_PROXY_URL,
+        serial_number=None,
+        manufacturer=None,
+        description="RAMSES gateway",
+    )
+    mock_scan = AsyncMock(return_value=[usb_port, proxy_port])
+    mock_name = MagicMock(side_effect=lambda dev, *_: f"name of {dev}")
+
+    # Act
+    with (
+        patch.object(usb, "async_scan_serial_ports", mock_scan, create=True),
+        patch.object(usb, "human_readable_device_name", mock_name),
+    ):
+        ports = await async_get_usb_ports(hass)
+
+    # Assert
+    mock_scan.assert_awaited_once_with(hass)
+    assert ports == {
+        "/dev/ttyUSB0": "name of /dev/ttyUSB0",
+        _PROXY_URL: f"name of {_PROXY_URL}",
+    }
+    # vid/pid are passed for USB ports and None for proxy ports
+    assert mock_name.call_args_list[0].args[4:] == ("1234", "5678")
+    assert mock_name.call_args_list[1].args[4:] == (None, None)
+
+
+async def test_async_get_usb_ports_without_async_scan(
+    hass: HomeAssistant,
+) -> None:
+    """Test the fallback to get_usb_ports on older Home Assistant."""
+    # Arrange
+    with (
+        patch.object(usb, "async_scan_serial_ports", None, create=True),
+        patch(
+            "custom_components.ramses_cc.config_flow.get_usb_ports",
+            return_value={"/dev/ttyUSB0": "USB Device"},
+        ) as mock_get,
+    ):
+        # Act
+        ports = await async_get_usb_ports(hass)
+
+    # Assert
+    mock_get.assert_called_once_with()
+    assert ports == {"/dev/ttyUSB0": "USB Device"}
+
+
+async def test_validate_port_connection_serial_proxy(
+    hass: HomeAssistant,
+) -> None:
+    """Test validation of esphome-hass:// serial proxy ports."""
+    # Arrange
+    flow = RamsesConfigFlow()
+    flow.hass = hass
+
+    # Act & Assert - port reported present by HA
+    with patch.object(
+        usb,
+        "async_is_serial_port_present",
+        AsyncMock(return_value=True),
+        create=True,
+    ) as mock_present:
+        assert await _REAL_VALIDATE_PORT(flow, _PROXY_URL) is None
+    mock_present.assert_awaited_once_with(hass, _PROXY_URL)
+
+    # Act & Assert - port not present (e.g. ESPHome device offline)
+    with patch.object(
+        usb,
+        "async_is_serial_port_present",
+        AsyncMock(return_value=False),
+        create=True,
+    ):
+        assert await _REAL_VALIDATE_PORT(flow, _PROXY_URL) == "cannot_connect"
+
+    # Act & Assert - older HA without the presence check: accepted
+    with patch.object(usb, "async_is_serial_port_present", None, create=True):
+        assert await _REAL_VALIDATE_PORT(flow, _PROXY_URL) is None
+
+
+# ---------------------------------------------------------------------------
 # _async_validate_port_connection: alt:// scheme + pre-i18n selector value
 # ---------------------------------------------------------------------------
 
@@ -8303,15 +8404,16 @@ async def test_pool_selector_zigbee_detected_label(
                 break
 
 
+@pytest.mark.parametrize("port_name", ["/dev/ttyUSB0", _PROXY_URL])
 async def test_pool_selector_defaults_to_usb_for_serial_primary(
-    hass: HomeAssistant,
+    hass: HomeAssistant, port_name: str
 ) -> None:
     """When serial primary and both usb+mqtt detected, default to usb."""
 
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         options={
-            SZ_SERIAL_PORT: {SZ_PORT_NAME: "/dev/ttyUSB0"},
+            SZ_SERIAL_PORT: {SZ_PORT_NAME: port_name},
             CONF_SCHEMA: {
                 SZ_OWNER: "me",
                 "18:149488": {
@@ -8327,7 +8429,7 @@ async def test_pool_selector_defaults_to_usb_for_serial_primary(
 
     with patch(
         "custom_components.ramses_cc.config_flow.async_get_usb_ports",
-        return_value={"/dev/ttyUSB0": "USB 0"},
+        return_value={port_name: "USB 0"},
     ):
         result = await hass.config_entries.options.async_init(
             config_entry.entry_id
@@ -8338,10 +8440,12 @@ async def test_pool_selector_defaults_to_usb_for_serial_primary(
 
     assert result.get("type") == FlowResultType.FORM
     data_schema = result.get("data_schema")
+    found = False
     if data_schema and hasattr(data_schema, "schema"):
         for key in data_schema.schema:
             key_str = str(key)
             if "_preferred_type_18:149488" in key_str:
+                found = True
                 # The default should be "usb"
                 default = key.default
                 if callable(default):
@@ -8350,6 +8454,7 @@ async def test_pool_selector_defaults_to_usb_for_serial_primary(
                     f"Expected default 'usb' for serial primary, got: {default}"
                 )
                 break
+    assert found, "preferred type selector for 18:149488 not in the form"
 
 
 async def test_pool_serial_step_rejects_none_port(

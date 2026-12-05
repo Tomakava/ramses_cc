@@ -39,7 +39,7 @@ from .const import (
     SZ_PORT_NAME,
     SZ_SERIAL_PORT,
 )
-from .helpers import engine_transport
+from .helpers import ESPHOME_SERIAL_PROXY_PREFIX, engine_transport
 
 if TYPE_CHECKING:
     from .coordinator import RamsesCoordinator
@@ -105,10 +105,14 @@ def _redact_port(value: Any) -> Any:
 
     A ``/dev/serial/by-id/`` name can contain the gateway's serial/MAC,
     so plain paths are redacted entirely; URLs keep the scheme and host
-    with credentials masked by ``redact_url``.
+    with credentials masked by ``redact_url``.  An ESPHome serial proxy
+    URL carries the same device details in its query, so only its scheme
+    is kept.
     """
     if not isinstance(value, str) or not value:
         return value
+    if value.startswith(ESPHOME_SERIAL_PROXY_PREFIX):
+        return f"{ESPHOME_SERIAL_PROXY_PREFIX}{REDACTED}"
     if "://" in value:
         redacted = redact_url(value)
         # if urlparse() failed inside redact_url, mask the userinfo

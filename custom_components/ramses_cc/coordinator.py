@@ -148,6 +148,8 @@ from .helpers import (
     device_slug,
     engine_transport,
     gateway_engine,
+    is_local_serial_port_name,
+    is_serial_port_name,
 )
 from .mqtt_bridge import RamsesMqttBridge
 from .mqtt_pool_bridge import RamsesMqttPoolBridge
@@ -680,8 +682,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
                     and not is_callback
                     and is_connected
                     and isinstance(child_hgi, str)
-                    and isinstance(port_name, str)
-                    and port_name.startswith("/dev/")
+                    and is_local_serial_port_name(port_name)
                 ):
                     result[port_name] = child_hgi
         except Exception:  # noqa: BLE001
@@ -1203,11 +1204,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
             _primary_port_name = _serial_port_opt.get(SZ_PORT_NAME, "")
         else:
             _primary_port_name = str(_serial_port_opt)
-        _is_serial_primary = isinstance(_primary_port_name, str) and (
-            _primary_port_name.startswith("/dev/")
-            or _primary_port_name.startswith("socket://")
-            or _primary_port_name.startswith("rfc2217://")
-        )
+        _is_serial_primary = is_serial_port_name(_primary_port_name)
         if _is_serial_primary and not any(
             is_hgi_id(k)
             and isinstance(v, dict)
@@ -2460,14 +2457,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
         if not isinstance(serial_port_cfg, dict):
             return
         port_name = serial_port_cfg.get(SZ_PORT_NAME, "")
-        if not (
-            isinstance(port_name, str)
-            and (
-                port_name.startswith("/dev/")
-                or port_name.startswith("socket://")
-                or port_name.startswith("rfc2217://")
-            )
-        ):
+        if not is_serial_port_name(port_name):
             return
         # Get the HGI ID from the runtime port mapping.
         port_hgi_map = self.serial_port_hgi_map
@@ -3480,11 +3470,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
         # Determine if the primary port is a real serial port (not
         # mqtt_ha or mqtt://).  When mqtt_use_ha is True AND the
         # primary is serial, we need a hybrid pool (serial + MQTT).
-        _is_primary_serial = isinstance(_port_name_raw, str) and (
-            _port_name_raw.startswith("/dev/")
-            or _port_name_raw.startswith("socket://")
-            or _port_name_raw.startswith("rfc2217://")
-        )
+        _is_primary_serial = is_serial_port_name(_port_name_raw)
 
         # When mqtt_use_ha is True (either MQTT-only or hybrid), the
         # HA MQTT integration must be available.
@@ -3568,11 +3554,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
             # serial primary.  Only add schema pool HGIs to the MQTT
             # bridge's configured list.  The serial primary is
             # handled by the serial transport constructor.
-            is_primary_serial = isinstance(_port_name_raw, str) and (
-                _port_name_raw.startswith("/dev/")
-                or _port_name_raw.startswith("socket://")
-                or _port_name_raw.startswith("rfc2217://")
-            )
+            is_primary_serial = is_serial_port_name(_port_name_raw)
             if is_primary_serial:
                 all_hgi_ids = list(schema_pool_hgis)
             else:
@@ -3613,11 +3595,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
             # if the primary port is serial but we took the
             # MQTT bridge path, mark accepted HGIs as USB-capable.
             # Delay slightly to ensure the config entry store is ready.
-            if isinstance(_port_name_raw, str) and (
-                _port_name_raw.startswith("/dev/")
-                or _port_name_raw.startswith("socket://")
-                or _port_name_raw.startswith("rfc2217://")
-            ):
+            if is_serial_port_name(_port_name_raw):
                 _LOGGER.info("Scheduling serial probe for USB detection in 5s")
 
                 async def _delayed_probe() -> None:

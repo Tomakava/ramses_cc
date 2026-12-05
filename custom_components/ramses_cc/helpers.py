@@ -9,7 +9,7 @@ import time
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime as dt
-from typing import Any, Final, cast
+from typing import Any, Final, TypeGuard, cast
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -49,6 +49,49 @@ def normalize_device_id(device_id: str) -> str:
     :rtype: str
     """
     return str(device_id).replace(":", "_").lower()
+
+
+#: URL scheme of serial ports shared by ESPHome serial proxies (opened by
+#: serialx through the handler registered by the HA esphome integration).
+ESPHOME_SERIAL_PROXY_PREFIX: Final = "esphome-hass://"
+
+#: Port names that a serial transport (PortTransport) opens.
+SERIAL_PORT_PREFIXES: Final = (
+    "/dev/",
+    "socket://",
+    "rfc2217://",
+    ESPHOME_SERIAL_PROXY_PREFIX,
+)
+
+
+def is_serial_port_name(port_name: Any) -> TypeGuard[str]:
+    """Return True if a port name is a serial port (not MQTT/Zigbee).
+
+    :param port_name: The configured port name or URL.
+    :type port_name: Any
+    :return: True for local device paths, network serial ports and
+        ESPHome serial proxy ports.
+    :rtype: bool
+    """
+    return isinstance(port_name, str) and port_name.startswith(
+        SERIAL_PORT_PREFIXES
+    )
+
+
+def is_local_serial_port_name(port_name: Any) -> TypeGuard[str]:
+    """Return True if a port name is a serial port on a USB adapter.
+
+    These are local device paths and ESPHome serial proxy ports (a USB
+    adapter attached to an ESPHome device).
+
+    :param port_name: The configured port name or URL.
+    :type port_name: Any
+    :return: True for ``/dev/`` paths and ESPHome serial proxy ports.
+    :rtype: bool
+    """
+    return isinstance(port_name, str) and port_name.startswith(
+        ("/dev/", ESPHOME_SERIAL_PROXY_PREFIX)
+    )
 
 
 def ha_device_id_to_ramses_device_id(
