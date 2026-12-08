@@ -15,7 +15,7 @@
     "requirements": [
       "aiousbwatcher>=1.1.2",
       "pyserial-asyncio-fast>=0.16",
-      "ramses-rf==0.61.5",
+      "ramses-rf@git+https://github.com/Tomakava/ramses_rf.git@master",
       "serialx>=1.15.1"
     ],
     "single_config_entry": true,
