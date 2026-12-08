@@ -1890,6 +1890,26 @@ async def test_create_client_no_pool_without_additional_ports(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "port_name", ["/dev/ttyUSB0", "socket://ramses-gateway.local:6638"]
+)
+async def test_create_client_single_port_reconnects_forever(
+    mock_coordinator: RamsesCoordinator, port_name: str
+) -> None:
+    """A single serial port is reopened after the gateway restarts."""
+
+    mock_coordinator.options[SZ_SERIAL_PORT] = {SZ_PORT_NAME: port_name}
+
+    with patch("custom_components.ramses_cc.coordinator.Gateway") as mock_gwy:
+        mock_coordinator._create_client({})
+
+    _, kwargs = cast(Any, mock_gwy).call_args
+    engine_config = kwargs["config"].engine
+    assert engine_config.enable_reconnect is True
+    assert engine_config.max_reconnect_attempts == 0  # retry forever
+
+
+@pytest.mark.asyncio
 async def test_discover_new_entities_registration_order(
     mock_hass: MagicMock,
 ) -> None:

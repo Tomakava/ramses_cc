@@ -3820,6 +3820,10 @@ class RamsesCoordinator(DataUpdateCoordinator):
                 transport_constructor=pool_constructor,
             )
 
+        # A single serial port (USB, socket://, esphome-hass://) reopens
+        # itself after the gateway restarts, retrying until it is back.
+        engine_kwargs["enable_reconnect"] = True
+        engine_kwargs["max_reconnect_attempts"] = 0
         engine_config = EngineConfig(**engine_kwargs)
         gwy_config = GatewayConfig(engine=engine_config, **gateway_kwargs)
 
